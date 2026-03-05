@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Oshxona Hisob</title>
+  <style>
+    body{font-family:Arial, sans-serif; max-width:1100px; margin:20px auto; padding:0 12px;}
+    .row{display:flex; gap:12px; flex-wrap:wrap;}
+    .card{border:1px solid #ddd; border-radius:10px; padding:12px; margin:10px 0;}
+    input, select, button, textarea{padding:8px; border-radius:8px; border:1px solid #ccc;}
+    button{cursor:pointer;}
+    table{border-collapse:collapse; width:100%;}
+    th, td{border:1px solid #ddd; padding:8px; text-align:left; font-size:14px;}
+    .muted{color:#666; font-size:13px;}
+    .ok{color:green;}
+    .err{color:#b00020;}
+    .tag{display:inline-block; padding:2px 8px; border:1px solid #ddd; border-radius:999px; font-size:12px; margin-left:6px;}
+    .mono{font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;}
+  </style>
+</head>
+<body>
+  <h2>Oshxona mebel hisob (MVP)</h2>
+  <p class="muted">Project → Section → Module → Generate Details → Pack Sheets</p>
+
+  <div class="card">
+    <h3>1) Project yaratish</h3>
+    <div class="row">
+      <input id="projectName" placeholder="Project nomi (ixtiyoriy)" />
+      <select id="projectFloors">
+        <option value="2">2-etaj</option>
+        <option value="3">3-etaj</option>
+      </select>
+      <button onclick="createProject()">Project yaratish</button>
+    </div>
+    <p id="projectStatus" class="muted"></p>
+    <p class="muted">Hozirgi Project ID: <b id="currentProjectId">-</b></p>
+  </div>
+
+  <div class="card">
+    <h3>2) Section qo‘shish (Aka/Uka...)</h3>
+    <div class="row">
+      <input id="sectionName" placeholder="Section nomi (Aka/Uka/Chap devor...)" />
+      <input id="sectionOrder" type="number" value="1" style="width:120px" />
+      <button onclick="createSection()">Section qo‘shish</button>
+      <button onclick="loadSections()">Sectionlarni yangilash</button>
+    </div>
+    <div id="sectionsBox" class="muted"></div>
+  </div>
+
+  <div class="card">
+    <h3>3) Module qo‘shish</h3>
+    <div class="row">
+      <select id="moduleSection"></select>
+
+      <select id="moduleType" onchange="onModuleTypeChange()">
+        <option value="TUMBA">Tumba</option>
+        <option value="MOYKA">Moyka</option>
+        <option value="GAZ">Gaz</option>
+        <option value="XOLODILNIK_SHKAF">Xolodilnik shkaf</option>
+        <option value="ODIY_SHKAF">Odiy shkaf (keyin)</option>
+      </select>
+
+      <input id="moduleW" type="number" placeholder="Eni W (mm)" style="width:140px" />
+      <input id="moduleH" type="number" placeholder="Balandlik H (mm)" style="width:160px" />
+      <input id="moduleD" type="number" placeholder="Chuqurlik D (mm)" style="width:160px" />
+      <input id="moduleOrder" type="number" value="1" style="width:120px" />
+    </div>
+
+    <div class="row" style="margin-top:10px">
+      <select id="moduleSubtype">
+        <option value="">subtype (ixtiyoriy)</option>
+        <option value="eshikli">eshikli</option>
+        <option value="tortma">tortma</option>
+        <option value="oyma_gaz">oyma_gaz</option>
+        <option value="oddiy_gaz">oddiy_gaz</option>
+      </select>
+
+      <input id="eshikSoni" type="number" placeholder="eshik_soni (1/2)" style="width:170px" />
+      <input id="tortmaSoni" type="number" placeholder="tortma_soni" style="width:170px" />
+      <select id="tortmaTuri">
+        <option value="oddiy">oddiy</option>
+        <option value="tandem">tandem</option>
+      </select>
+
+      <input id="tortmaIchBalandlik" type="number" placeholder="tortma ich balandlik (default 100)" style="width:260px" />
+      <input id="tortmaIchChuqurlik" type="number" placeholder="tortma ich chuqurlik (default 350)" style="width:260px" />
+    </div>
+
+    <div class="row" style="margin-top:10px">
+      <input id="fridgeH" type="number" placeholder="xoladenik_boyi (mm)" style="width:220px" />
+      <input id="fridgeW" type="number" placeholder="xoladenik_eni (mm)" style="width:220px" />
+      <button onclick="createModule()">Module qo‘shish</button>
+      <button onclick="loadSummary()">Summary</button>
+    </div>
+
+    <p class="muted">Meta JSON preview: <span id="metaPreview" class="mono"></span></p>
+    <p id="moduleStatus" class="muted"></p>
+  </div>
+
+  <div class="card">
+    <h3>4) Hisoblash va listga joylash</h3>
+    <div class="row">
+      <button onclick="generateDetails()">Generate Details (cut-list)</button>
+      <button onclick="packSheets()">Pack Sheets (listlar)</button>
+      <button onclick="loadDetails()">Detallarni ko‘rish</button>
+      <button onclick="loadSheets()">Sheetlarni ko‘rish</button>
+    </div>
+    <p id="calcStatus" class="muted"></p>
+  </div>
+
+  <div class="card">
+    <h3>Natijalar</h3>
+    <div id="output"></div>
+  </div>
+
+<script>
+  const API = "/api";
+  let currentProjectId = null;
+
+  function el(id){ return document.getElementById(id); }
+
+  async function api(url, method="GET", data=null){
+    const opt = { method, headers: { "Content-Type": "application/json" } };
+    if (data) opt.body = JSON.stringify(data);
+    const r = await fetch(url, opt);
+    const txt = await r.text();
+    let json = null;
+    try{ json = txt ? JSON.parse(txt) : null; }catch(e){ json = { raw: txt }; }
+    if(!r.ok){
+      throw new Error((json && JSON.stringify(json)) || txt || ("HTTP "+r.status));
+    }
+    return json;
+  }
+
+  function setProjectId(id){
+    currentProjectId = id;
+    el("currentProjectId").innerText = id ?? "-";
+  }
+
+  async function createProject(){
+    try{
+      const name = el("projectName").value || "";
+      const floors = el("projectFloors").value;
+      const res = await api(`${API}/projects/`, "POST", { name, floors });
+      setProjectId(res.id);
+      el("projectStatus").innerHTML = `<span class="ok">OK</span> Project yaratildi: ID=${res.id}`;
+      await loadSections();
+      await loadSummary();
+    }catch(err){
+      el("projectStatus").innerHTML = `<span class="err">Xato:</span> ${err.message}`;
+    }
+  }
+
+  async function createSection(){
+    if(!currentProjectId){ alert("Avval Project yarating"); return; }
+    try{
+      const name = el("sectionName").value.trim();
+      const order = parseInt(el("sectionOrder").value || "0", 10);
+      if(!name){ alert("Section nomini yozing"); return; }
+
+      const res = await api(`${API}/sections/`, "POST", { project: currentProjectId, name, order });
+      el("sectionsBox").innerHTML = `<span class="ok">OK</span> Section qo‘shildi: ${res.name} (id=${res.id})`;
+      await loadSections();
+      await loadSummary();
+    }catch(err){
+      el("sectionsBox").innerHTML = `<span class="err">Xato:</span> ${err.message}`;
+    }
+  }
+
+  async function loadSections(){
+    if(!currentProjectId){
+      el("sectionsBox").innerText = "Project tanlanmagan";
+      return;
+    }
+    const secs = await api(`${API}/sections/?project=${currentProjectId}&ordering=order`);
+    const select = el("moduleSection");
+    select.innerHTML = "";
+    secs.forEach(s=>{
+      const o = document.createElement("option");
+      o.value = s.id;
+      o.textContent = `${s.name} (id=${s.id})`;
+      select.appendChild(o);
+    });
+
+    el("sectionsBox").innerHTML = secs.length
+      ? secs.map(s=>`<span class="tag">${s.name} #${s.id}</span>`).join(" ")
+      : "<span class='muted'>Section yo‘q</span>";
+  }
+
+  function buildMeta(){
+    const meta = {};
+    const eshikSoni = parseInt(el("eshikSoni").value || "0", 10);
+    const tortmaSoni = parseInt(el("tortmaSoni").value || "0", 10);
+    const tortmaTuri = el("tortmaTuri").value;
+
+    const tib = parseInt(el("tortmaIchBalandlik").value || "0", 10);
+    const tic = parseInt(el("tortmaIchChuqurlik").value || "0", 10);
+
+    const fh = parseInt(el("fridgeH").value || "0", 10);
+    const fw = parseInt(el("fridgeW").value || "0", 10);
+
+    if (eshikSoni) meta.eshik_soni = eshikSoni;
+    if (tortmaSoni) meta.tortma_soni = tortmaSoni;
+    if (tortmaSoni) meta.tortma_turi = tortmaTuri;
+    if (tib) meta.tortma_ich_balandlik_mm = tib;
+    if (tic) meta.tortma_ich_chuqurlik_mm = tic;
+
+    if (fh) meta.xoladenik_boyi = fh;
+    if (fw) meta.xoladenik_eni = fw;
+
+    el("metaPreview").textContent = JSON.stringify(meta);
+    return meta;
+  }
+
+  function onModuleTypeChange(){
+    buildMeta();
+  }
+
+  async function createModule(){
+    if(!currentProjectId){ alert("Avval Project yarating"); return; }
+    try{
+      const section = parseInt(el("moduleSection").value || "0", 10);
+      if(!section){ alert("Section tanlang"); return; }
+
+      const module_type = el("moduleType").value;
+      const subtype = el("moduleSubtype").value || "";
+
+      const width_mm = parseInt(el("moduleW").value || "0", 10);
+      const height_mm = parseInt(el("moduleH").value || "0", 10);
+      const depth_mm = parseInt(el("moduleD").value || "0", 10);
+      const order = parseInt(el("moduleOrder").value || "0", 10);
+
+      const meta = buildMeta();
+
+      const payload = {
+        project: currentProjectId,
+        section,
+        module_type,
+        subtype,
+        width_mm, height_mm, depth_mm,
+        meta,
+        order
+      };
+
+      const res = await api(`${API}/modules/`, "POST", payload);
+      el("moduleStatus").innerHTML = `<span class="ok">OK</span> Module qo‘shildi (id=${res.id})`;
+      await loadSummary();
+    }catch(err){
+      el("moduleStatus").innerHTML = `<span class="err">Xato:</span> ${err.message}`;
+    }
+  }
+
+  async function loadSummary(){
+    if(!currentProjectId){ return; }
+    const sum = await api(`${API}/projects/${currentProjectId}/summary/`);
+    renderJSON(sum, "Summary");
+  }
+
+  async function generateDetails(){
+    if(!currentProjectId){ alert("Project yo‘q"); return; }
+    try{
+      const res = await api(`${API}/projects/${currentProjectId}/generate_details/`, "POST", {});
+      el("calcStatus").innerHTML = `<span class="ok">OK</span> details_count=${res.details_count}`;
+      await loadDetails();
+    }catch(err){
+      el("calcStatus").innerHTML = `<span class="err">Xato:</span> ${err.message}`;
+    }
+  }
+
+  async function packSheets(){
+    if(!currentProjectId){ alert("Project yo‘q"); return; }
+    try{
+      const res = await api(`${API}/projects/${currentProjectId}/pack_sheets/`, "POST", {});
+      el("calcStatus").innerHTML = `<span class="ok">OK</span> Sheets packed`;
+      renderJSON(res, "Pack result");
+    }catch(err){
+      el("calcStatus").innerHTML = `<span class="err">Xato:</span> ${err.message}`;
+    }
+  }
+
+  async function loadDetails(){
+    if(!currentProjectId){ return; }
+    const rows = await api(`${API}/projects/${currentProjectId}/details/`);
+    renderTable(rows, ["id","material","name","w_mm","h_mm","qty","note","section","module"], "Detallar (cut-list)");
+  }
+
+  // Sheets endpoint hali yo‘q — admin orqali ko‘rish mumkin.
+  // Keyingi xabarda men /api/projects/<id>/sheets/ ni ham qo‘shib beraman.
+  async function loadSheets(){
+    alert("Hozircha sheets ko‘rish endpointi yo‘q. Keyingi qadamda qo‘shamiz: GET /api/projects/<id>/sheets/");
+  }
+
+  function renderJSON(obj, title){
+    const out = el("output");
+    out.innerHTML = `<h4>${title}</h4><pre class="mono">${escapeHtml(JSON.stringify(obj, null, 2))}</pre>`;
+  }
+
+  function renderTable(rows, cols, title){
+    const out = el("output");
+    let html = `<h4>${title} <span class="tag">${rows.length} ta</span></h4>`;
+    html += "<table><thead><tr>";
+    cols.forEach(c=> html += `<th>${c}</th>`);
+    html += "</tr></thead><tbody>";
+
+    rows.forEach(r=>{
+      html += "<tr>";
+      cols.forEach(c=>{
+        html += `<td>${escapeHtml(String(r[c] ?? ""))}</td>`;
+      });
+      html += "</tr>";
+    });
+
+    html += "</tbody></table>";
+    out.innerHTML = html;
+  }
+
+  function escapeHtml(str){
+    return str.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+  }
+
+  // start
+  buildMeta();
+</script>
+</body>
+</html>
